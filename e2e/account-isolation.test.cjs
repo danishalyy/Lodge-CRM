@@ -1552,7 +1552,7 @@ test('live dashboard refresh preserves transient data with Retry and clears deni
 
 async function exposeOfflineStore(page){
  const js=ts.transpileModule(fs.readFileSync(path.join(web,'lib/offlineWildlife.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
- await page.addScriptTag({content:`window.deviceQueue=(()=>{const exports={};${js};return exports;})();`});
+ await page.evaluate(`window.deviceQueue=(()=>{const exports={};${js};return exports;})();`);
 }
 
 test('PWA shared queue migrates scoped photos, leases each item once and fences logout cleanup',async()=>{
@@ -1897,4 +1897,26 @@ for(const [kind,label,saved,fields] of [
   if(kind==='guest'){await dialog.getByText('thandi@example.com',{exact:true}).waitFor();await dialog.getByText('First name',{exact:true}).waitFor();await page.screenshot({path:'/tmp/safarios-ai-add-guest-review.png',fullPage:true})}
   assert.equal(confirmed,0);await dialog.getByRole('button',{name:'Confirm and apply',exact:true}).click();await page.getByText(saved,{exact:true}).waitFor();assert.equal(confirmed,1);await dialog.waitFor({state:'hidden'});assert.equal(await page.getByRole('button',{name:'Review change',exact:true}).count(),0);
  }finally{await context.close()}
+});
+
+test('production CSP uses fresh nonces, blocks untrusted inline code and restricts connections',async()=>{
+ const port=3117,origin=`http://127.0.0.1:${port}`;
+ const child=spawn(process.execPath,[path.join(web,'.next/standalone/server.js')],{env:{...process.env,HOSTNAME:'127.0.0.1',PORT:String(port),APP_ENV:'production',MEDIA_PUBLIC_ORIGIN:'https://media.example.test'},stdio:'ignore'});
+ const context=await browser.newContext();
+ try{
+  for(let i=0;i<100;i++){try{if((await fetch(origin+'/login')).ok)break}catch{}if(i===99)throw Error('CSP test server did not start');await new Promise(r=>setTimeout(r,100))}
+  const first=await fetch(origin+'/login',{headers:{'x-nonce':'attacker-chosen','content-security-policy':"script-src 'unsafe-inline'"}}),second=await fetch(origin+'/login');
+  const policy=first.headers.get('content-security-policy'),script=policy.split(';').find(s=>s.trim().startsWith('script-src')),connect=policy.split(';').find(s=>s.trim().startsWith('connect-src'));
+  assert.ok(!script.includes('unsafe-inline')&&!script.includes('unsafe-eval'));
+  assert.match(script,/'nonce-[A-Za-z0-9+/=]+'/);assert.ok(!policy.includes('attacker-chosen'));assert.notEqual(policy,second.headers.get('content-security-policy'));
+  assert.equal(connect.trim(),"connect-src 'self' https://media.example.test");assert.ok(!connect.includes('localhost')&&!connect.includes(' https:;'));
+  assert.match(first.headers.get('cache-control'),/no-store/);
+  const page=await context.newPage();await page.route(origin+'/login',async route=>{const upstream=await route.fetch();const html=(await upstream.text()).replace('</head>','<script data-test-injection>window.unsafeInlineExecuted=true</script></head>');await route.fulfill({response:upstream,body:html})});await page.addInitScript(()=>localStorage.setItem('theme','light'));const response=await page.goto(origin+'/login');await page.getByLabel('Email',{exact:true}).waitFor();assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
+  const nonce=response.headers()['content-security-policy'].match(/'nonce-([^']+)'/)[1];
+  const inline=await page.locator('script:not([src]):not([data-test-injection])').evaluateAll(nodes=>nodes.map(n=>n.nonce));assert.ok(inline.length>0&&inline.every(n=>n===nonce));
+  assert.equal(await page.evaluate(()=>window.unsafeInlineExecuted),undefined);
+  await page.getByRole('button',{name:'Toggle light and dark theme'}).click();assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
+  const offline=await fetch(origin+'/offline.html');assert.ok(!(await offline.text()).includes('<script>'));assert.equal((await fetch(origin+'/offline.js')).status,200);
+  await page.goto(origin+'/offline.html');const reloaded=page.waitForNavigation();await page.getByRole('button',{name:'Try again',exact:true}).click();await reloaded;
+ }finally{await context.close();child.kill('SIGTERM')}
 });

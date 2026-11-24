@@ -4,11 +4,11 @@ const securityHeaders = [
   { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
   { key: 'X-Frame-Options', value: 'DENY' },
   { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(self)' },
-  { key: 'Content-Security-Policy', value: "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:8000 https:; form-action 'self'" },
 ];
 
 const nextConfig = {
   output: 'standalone',
+  images: { unoptimized: true },
   // Live updates use a server-sent event stream; the built-in compressor buffers it. Compress at the reverse proxy instead.
   compress: false,
   async rewrites() {

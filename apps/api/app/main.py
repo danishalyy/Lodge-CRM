@@ -61,6 +61,8 @@ app = FastAPI(
     redoc_url="/redoc" if settings.app_env == "development" else None,
     openapi_url="/openapi.json" if settings.app_env == "development" else None,
 )
+from .services.request_limits import RequestLimits
+app.add_middleware(RequestLimits)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.origins,
@@ -146,6 +148,8 @@ from .services.login_limits import fallback_login_limits
 
 def rate_limit_login(request: Request, email: str):
     ip = request.client.host if request.client else "unknown"
+    from .services.abuse import auth_budgets
+    auth_budgets(redis_client,fallback_login_limits,request,email)
     key = f"login:{ip}:{email.lower()}"
     try:
         count = redis_client.incr(key)
@@ -1828,39 +1832,33 @@ def wildlife_upload_url(lodge_id:str,body:MediaUploadRequest,user:User=Depends(r
     ensure_feature(db,lodge_id,"wildlife")
     ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/heic":"heic","image/heif":"heif"}[body.content_type]
     key=f"lodges/{lodge_id}/wildlife/{uuid.uuid4()}.{ext}"
-    params={"Bucket":settings.object_storage_bucket,"Key":key,"ContentType":body.content_type,"Metadata":{"sha256":body.sha256.lower()}}
-    url=s3_public.generate_presigned_url("put_object",Params=params,ExpiresIn=900,HttpMethod="PUT")
-    return {"object_key":key,"upload_url":url,"expires_in_seconds":900,"required_headers":{"Content-Type":body.content_type,"x-amz-meta-sha256":body.sha256.lower()}}
+    from .services.media import signed_upload,upload_budget
+    upload_budget(redis_client,user.id,lodge_id)
+    return signed_upload(s3_public,settings.object_storage_bucket,key,body)
 
 @app.post("/api/v1/lodges/{lodge_id}/wildlife/media",dependencies=[Depends(require_csrf)])
 def register_wildlife_media(lodge_id:str,body:WildlifeMediaRegister,request:Request,user:User=Depends(require_permission("wildlife.manage",write=True)),db:Session=Depends(get_db)):
     ensure_feature(db,lodge_id,"wildlife")
     prefix=f"lodges/{lodge_id}/wildlife/"
     if not body.object_key.startswith(prefix):raise HTTPException(400,"Invalid media object key")
+    lock_resources(db,lodge_id,("media_upload",uuid.uuid5(uuid.NAMESPACE_URL,body.object_key)))
     ensure_fk(db,WildlifeSighting,body.sighting_id,lodge_id,"Wildlife sighting")
     existing=db.scalar(select(WildlifeMedia).where(WildlifeMedia.lodge_id==lodge_id,WildlifeMedia.object_key==body.object_key))
     if existing:
         if existing.sighting_id!=body.sighting_id or existing.uploaded_by_user_id!=user.id or existing.sha256!=body.sha256.lower() or existing.size_bytes!=body.size_bytes or existing.content_type!=body.content_type:
             raise HTTPException(409,"This media object has already been registered with different details")
         return {"id":str(existing.id),"sighting_id":str(existing.sighting_id)}
-    try:head=s3_internal.head_object(Bucket=settings.object_storage_bucket,Key=body.object_key)
-    except ClientError:raise HTTPException(409,"Uploaded object was not found in object storage")
-    if int(head.get("ContentLength",0))!=body.size_bytes:raise HTTPException(409,"Uploaded file size does not match")
-    if head.get("ContentType")!=body.content_type:raise HTTPException(409,"Uploaded content type does not match")
-    try:
-        obj=s3_internal.get_object(Bucket=settings.object_storage_bucket,Key=body.object_key)
-        digest=hashlib.sha256()
-        for chunk in iter(lambda: obj["Body"].read(1024*1024), b""): digest.update(chunk)
-        obj["Body"].close()
-    except ClientError: raise HTTPException(409,"Uploaded object could not be verified")
-    if digest.hexdigest().lower()!=body.sha256.lower():raise HTTPException(409,"Uploaded file checksum does not match")
+    from .services.media import ensure_verified
+    ensure_verified(s3_internal,settings.object_storage_bucket,body.object_key,body.content_type,body.size_bytes,body.sha256.lower(),lodge_id,'wildlife')
     m=WildlifeMedia(lodge_id=lodge_id,sighting_id=body.sighting_id,object_key=body.object_key,content_type=body.content_type,size_bytes=body.size_bytes,sha256=body.sha256.lower(),uploaded_by_user_id=user.id)
     db.add(m);db.flush();audit(db,request,lodge_id,user.id,"wildlife_media.registered","wildlife_media",str(m.id));commit_or_conflict(db,"This media object has already been registered");return {"id":str(m.id),"sighting_id":str(m.sighting_id)}
 
 @app.get("/api/v1/lodges/{lodge_id}/wildlife/media/{media_id}/download-url")
 def wildlife_download_url(lodge_id:str,media_id:str,user:User=Depends(require_permission("wildlife.view")),db:Session=Depends(get_db)):
     ensure_feature(db,lodge_id,"wildlife");m=tenant_get(db,WildlifeMedia,media_id,lodge_id,"Media")
-    return {"url":s3_public.generate_presigned_url("get_object",Params={"Bucket":settings.object_storage_bucket,"Key":m.object_key},ExpiresIn=600),"expires_in_seconds":600}
+    from .services.media import ensure_verified
+    verified_key=ensure_verified(s3_internal,settings.object_storage_bucket,m.object_key,m.content_type,m.size_bytes,m.sha256,lodge_id,'wildlife')
+    return {"url":s3_public.generate_presigned_url("get_object",Params={"Bucket":settings.object_storage_bucket,"Key":verified_key},ExpiresIn=600),"expires_in_seconds":600}
 
 @app.get("/api/v1/lodges/{lodge_id}/ranger/today")
 def ranger_today(lodge_id:str,user:User=Depends(require_permission("ranger.view")),db:Session=Depends(get_db)):
@@ -2457,8 +2455,10 @@ def task_attachment_upload_url(lodge_id:str,task_id:str,body:TaskAttachmentUploa
     can_upload=_may(db,ctx,"tasks.manage") or (_may(db,ctx,"tasks.own.manage") and ctx.staff and task.assigned_staff_id==ctx.staff.id)
     if not can_upload: raise HTTPException(403,"Your role cannot upload files to this task")
     ext={"image/jpeg":"jpg","image/png":"png","image/webp":"webp","image/heic":"heic","image/heif":"heif","application/pdf":"pdf"}[body.content_type]
-    key=f"lodges/{lodge_id}/tasks/{task_id}/{uuid.uuid4()}.{ext}";params={"Bucket":settings.object_storage_bucket,"Key":key,"ContentType":body.content_type,"Metadata":{"sha256":body.sha256.lower()}}
-    return {"object_key":key,"upload_url":s3_public.generate_presigned_url("put_object",Params=params,ExpiresIn=900,HttpMethod="PUT"),"expires_in_seconds":900,"required_headers":{"Content-Type":body.content_type,"x-amz-meta-sha256":body.sha256.lower()}}
+    key=f"lodges/{lodge_id}/tasks/{task_id}/{uuid.uuid4()}.{ext}"
+    from .services.media import signed_upload,upload_budget
+    upload_budget(redis_client,user.id,lodge_id)
+    return signed_upload(s3_public,settings.object_storage_bucket,key,body)
 
 @app.post("/api/v1/lodges/{lodge_id}/tasks/{task_id}/attachments",dependencies=[Depends(require_csrf)])
 def register_task_attachment(lodge_id:str,task_id:str,body:TaskAttachmentRegister,request:Request,user:User=Depends(require_permission("tasks.view",write=True)),db:Session=Depends(get_db)):
@@ -2467,14 +2467,14 @@ def register_task_attachment(lodge_id:str,task_id:str,body:TaskAttachmentRegiste
     if not (_may(db,ctx,"tasks.manage") or (_may(db,ctx,"tasks.own.manage") and ctx.staff and task.assigned_staff_id==ctx.staff.id)):raise HTTPException(403,"Only task managers or the assigned staff member can add attachments")
     prefix=f"lodges/{lodge_id}/tasks/{task_id}/"
     if not body.object_key.startswith(prefix):raise HTTPException(400,"Invalid attachment object key")
-    try:head=s3_internal.head_object(Bucket=settings.object_storage_bucket,Key=body.object_key)
-    except ClientError:raise HTTPException(409,"Uploaded object was not found in object storage")
-    if int(head.get("ContentLength",0))!=body.size_bytes or head.get("ContentType")!=body.content_type:raise HTTPException(409,"Uploaded file metadata does not match")
-    obj=s3_internal.get_object(Bucket=settings.object_storage_bucket,Key=body.object_key);digest=hashlib.sha256()
-    for chunk in iter(lambda: obj["Body"].read(1024*1024),b""):digest.update(chunk)
-    obj["Body"].close()
-    if digest.hexdigest().lower()!=body.sha256.lower():raise HTTPException(409,"Uploaded file checksum does not match")
-    row=TaskAttachment(lodge_id=lodge_id,task_id=task.id,uploaded_by_user_id=user.id,**body.model_dump());db.add(row);db.flush();audit(db,request,lodge_id,user.id,"task_attachment.registered","task_attachment",str(row.id),row.file_name);commit_or_conflict(db,"This task attachment has already been registered");return {"id":str(row.id)}
+    lock_resources(db,lodge_id,("media_upload",uuid.uuid5(uuid.NAMESPACE_URL,body.object_key)))
+    existing=db.scalar(select(TaskAttachment).where(TaskAttachment.lodge_id==lodge_id,TaskAttachment.task_id==task.id,TaskAttachment.object_key==body.object_key))
+    if existing:
+        if existing.uploaded_by_user_id!=user.id or existing.sha256.lower()!=body.sha256.lower() or existing.size_bytes!=body.size_bytes or existing.content_type!=body.content_type or existing.file_name!=body.file_name:raise HTTPException(409,"This attachment was already registered with different details")
+        return {"id":str(existing.id)}
+    from .services.media import ensure_verified
+    ensure_verified(s3_internal,settings.object_storage_bucket,body.object_key,body.content_type,body.size_bytes,body.sha256.lower(),lodge_id,'tasks')
+    row=TaskAttachment(lodge_id=lodge_id,task_id=task.id,uploaded_by_user_id=user.id,**{**body.model_dump(),"sha256":body.sha256.lower()});db.add(row);db.flush();audit(db,request,lodge_id,user.id,"task_attachment.registered","task_attachment",str(row.id),row.file_name);commit_or_conflict(db,"This task attachment has already been registered");return {"id":str(row.id)}
 
 @app.get("/api/v1/lodges/{lodge_id}/tasks/{task_id}/attachments")
 def list_task_attachments(lodge_id:str,task_id:str,user:User=Depends(require_permission("tasks.view")),db:Session=Depends(get_db)):
@@ -2486,7 +2486,9 @@ def task_attachment_download_url(lodge_id:str,task_id:str,attachment_id:str,user
     ensure_feature(db,lodge_id,"tasks")
     ensure_feature(db,lodge_id,"task_attachments");ctx=_ctx(db,user,lodge_id);task=tenant_get(db,Task,task_id,lodge_id,"Task");_assert_task_visible(db,ctx,task);row=tenant_get(db,TaskAttachment,attachment_id,lodge_id,"Task attachment")
     if row.task_id!=task.id:raise HTTPException(404,"Task attachment not found")
-    return {"url":s3_public.generate_presigned_url("get_object",Params={"Bucket":settings.object_storage_bucket,"Key":row.object_key},ExpiresIn=600),"expires_in_seconds":600}
+    from .services.media import ensure_verified
+    verified_key=ensure_verified(s3_internal,settings.object_storage_bucket,row.object_key,row.content_type,row.size_bytes,row.sha256,lodge_id,'tasks')
+    return {"url":s3_public.generate_presigned_url("get_object",Params={"Bucket":settings.object_storage_bucket,"Key":verified_key},ExpiresIn=600),"expires_in_seconds":600}
 
 
 from .account_routes import router as account_router
@@ -2502,8 +2504,7 @@ app.include_router(ai_router)
 from .ai.knowledge_routes import router as knowledge_router
 app.include_router(knowledge_router)
 
-from .ai.upload_limit import KnowledgeUploadLimit
-app.add_middleware(KnowledgeUploadLimit)
+
 
 from .ai.action_routes import router as ai_action_router
 app.include_router(ai_action_router)

@@ -154,3 +154,15 @@ def runtime_heartbeat():
     from .main import redis_client
     redis_client.set("safarios:worker-heartbeat", "ready", ex=90)
     return {"ready": True}
+
+
+@celery_app.task(name="app.worker.prune_unregistered_media")
+def prune_unregistered_media():
+    from .services.media_cleanup import prune_staging
+    from .main import s3_internal
+    if not _lock("media-staging-cleanup",280):return {"skipped":"locked"}
+    cursor=redis_client.get("media-staging-cleanup:cursor")
+    result=prune_staging(SessionLocal,s3_internal,settings.object_storage_bucket,cursor)
+    if result.get('cursor'):redis_client.set("media-staging-cleanup:cursor",result['cursor'],ex=86400)
+    else:redis_client.delete("media-staging-cleanup:cursor")
+    return result

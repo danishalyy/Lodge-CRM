@@ -159,8 +159,11 @@ def test_guest_feedback_resolution_requires_resolution():
 
 
 def test_upload_security_constraints_exist():
-    assert 'hashlib.sha256()' in MAIN
-    assert 'checksum does not match' in MAIN.lower()
+    media = (ROOT/'app'/'services'/'media.py').read_text()
+    assert 'from .services.media import ensure_verified' in MAIN
+    assert 'ensure_verified(s3_internal,' in MAIN
+    assert 'hashlib.sha256(data).hexdigest()' in media
+    assert 'checksum does not match' in media.lower()
     assert 'presigned' in MAIN.lower()
     assert 'size_bytes' in SCHEMAS
 

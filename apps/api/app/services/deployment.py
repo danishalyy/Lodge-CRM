@@ -28,6 +28,12 @@ def production_problems(settings, component="api"):
             return url.scheme == 'https' and bool(url.hostname) and not url.username and not url.password and not url.query and not url.fragment
         except ValueError:
             return False
+    import ipaddress
+    try:
+        trusted=getattr(settings,'forwarded_allow_ips','127.0.0.1').split(',')
+        if not trusted or any(not ipaddress.ip_network(value.strip(),strict=False).is_private for value in trusted):raise ValueError()
+    except ValueError:
+        problems.append('FORWARDED_ALLOW_IPS must name specific trusted private proxy IPs/CIDRs, never a wildcard')
     if not settings.cookie_secure:
         problems.append('COOKIE_SECURE must be true')
     if not settings.origins or any(not https_origin(x) or urlsplit(x).path not in {'', '/'} for x in settings.origins):

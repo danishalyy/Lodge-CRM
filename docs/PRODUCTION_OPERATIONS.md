@@ -93,3 +93,7 @@ The service worker keeps only the fixed public offline/branding assets. Applicat
 Monitor HTTPS readiness externally, host disk/inodes/memory, PostgreSQL capacity, Redis health, queue age/failures, worker heartbeat, backup success/age and certificate expiry. Logs rotate locally (5 × 10 MB per configured service); configure a protected central log/error destination and avoid guest data/secrets in alerts. Test alerts actually reach an operator. Agree maintenance windows, on-call ownership, recovery targets and retention/deletion rules with the launch lodges.
 
 During an incident preserve relevant protected logs/audit, restrict affected access, revoke compromised sessions/credentials, repair the dependency and verify role/tenant boundaries before reopening. Never disable RLS, CSRF, MFA or feature checks to recover availability. Redis failure degrades readiness; a bounded per-process authentication limiter continues locally, but distributed capacity is reduced until Redis is repaired. Backups support recovery, not automatic high availability; a single VPS remains a single-host failure domain.
+
+## November security update
+
+Before deploying the checklist fixes, read [security remediation](SECURITY_REMEDIATION.md), including the exact media origin, trusted proxy/client-IP setting, new upload headers, body/resource limits, parser compatibility, registered-source storage overhead and existing signed-link cutover windows. Preserve production keys/data and complete the live acceptance gates.

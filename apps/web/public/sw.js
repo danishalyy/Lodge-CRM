@@ -1,6 +1,6 @@
 /* Public app shell/static assets only. Authenticated documents and API data are network-only. */
-const CACHE = 'safarios-static-v2';
-const PUBLIC = ['/offline.html', '/manifest.webmanifest', '/branding/safarios-mark.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'safarios-static-v3';
+const PUBLIC = ['/offline.html', '/offline.js', '/manifest.webmanifest', '/branding/safarios-mark.svg', '/icons/icon-192.png', '/icons/icon-512.png'];
 function binding(clear = false, expected = null) {
   return new Promise(resolve => {
     const r = indexedDB.open('safarios-device', 1);

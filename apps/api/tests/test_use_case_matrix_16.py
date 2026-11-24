@@ -97,8 +97,11 @@ def test_task_attachment_content_type_and_size_validation():
     with pytest.raises(ValidationError): TaskAttachmentUploadRequest(file_name='x.pdf',content_type='application/pdf',size_bytes=30_000_000,sha256='a'*64)
 
 def test_task_attachment_checksum_verified():
-    assert 'Uploaded file checksum does not match' in MAIN
-    assert 'hashlib.sha256()' in MAIN
+    media = (API_ROOT/'app'/'services'/'media.py').read_text()
+    assert 'from .services.media import ensure_verified' in MAIN
+    assert 'ensure_verified(s3_internal,' in MAIN
+    assert 'Uploaded file size or checksum does not match' in media
+    assert 'hashlib.sha256(data).hexdigest()' in media
 
 def test_task_attachment_visibility_scope():
     assert 'You can only access tasks assigned to you' in MAIN

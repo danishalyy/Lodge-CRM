@@ -177,6 +177,8 @@ def database():
 def api(database, monkeypatch):
     from app import main
     from app.db import get_db
+    from app.services import abuse
+    monkeypatch.setattr(abuse,"NAMESPACE","test-limits:"+uuid4().hex)
 
     owner, application = database
     monkeypatch.setattr(

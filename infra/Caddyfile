@@ -1,17 +1,32 @@
 {
     email {$ACME_EMAIL}
     admin off
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 30s
+            idle 2m
+        }
+    }
 }
 {$APP_DOMAIN} {
     encode zstd gzip
     header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    request_body {
+        max_size 11MB
+    }
     reverse_proxy web:3000 {
+        header_up X-Forwarded-For {remote_host}
         # Flush SSE immediately; Caddy does not encode text/event-stream.
         flush_interval -1
     }
 }
 {$MEDIA_DOMAIN} {
     header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+    header X-Content-Type-Options "nosniff"
+    request_body {
+        max_size 25MB
+    }
     # The private S3 API is reachable over TLS. The admin console is NOT proxied.
     # Object access remains private and requires short-lived signed URLs.
     reverse_proxy minio:9000

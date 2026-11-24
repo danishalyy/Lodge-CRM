@@ -11,6 +11,18 @@ class Settings(BaseSettings):
     session_ttl_hours: int = 12
     login_rate_limit: int = 10
     login_rate_window_seconds: int = 900
+    auth_ip_requests_per_window: int = Field(100,ge=1,le=10000)
+    auth_subject_requests_per_window: int = Field(20,ge=1,le=1000)
+    api_ip_requests_per_minute: int = Field(1800,ge=1,le=100000)
+    api_session_requests_per_minute: int = Field(600,ge=1,le=10000)
+    api_anonymous_requests_per_minute: int = Field(180,ge=1,le=10000)
+    sse_user_connections: int = Field(3,ge=1,le=20)
+    sse_lodge_connections: int = Field(40,ge=1,le=1000)
+    media_validation_concurrency: int = Field(1,ge=1,le=8)
+    media_global_uploads_per_hour: int = Field(240,ge=1,le=100000)
+    forwarded_allow_ips: str = "127.0.0.1"
+    media_user_uploads_per_hour: int = Field(24,ge=1,le=1000)
+    media_lodge_uploads_per_hour: int = Field(120,ge=1,le=10000)
     object_storage_endpoint: str = "http://minio:9000"
     object_storage_public_endpoint: str = "http://localhost:9000"
     object_storage_access_key: str = "lodgecrm"

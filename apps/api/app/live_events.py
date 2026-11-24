@@ -11,6 +11,8 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import sessionmaker
 from starlette.responses import StreamingResponse
+from starlette.background import BackgroundTask
+from .services.abuse import StreamLease
 from .db import get_db, set_rls_context
 from .models import (LiveEvent, Task, GuestRequest, Unit, Stay, HousekeepingJob, MaintenanceTicket, NotificationRecipient, Permission, RolePermission, CustomRolePermission, CustomRole, PlanEntitlement, LodgeEntitlementOverride, Subscription)
 from .security import (_current_user, require_lodge_access, access_context, ensure_subscription_read_allowed, subscription_state)
@@ -118,25 +120,30 @@ def events(lodge_id:uuid.UUID,request:Request,last_event_id:str|None=Header(None
     factory=sessionmaker(bind=db.get_bind(),expire_on_commit=False)
     user_id=user.id
     db.rollback() # do not pin a request transaction/connection for a long stream
+    lease=StreamLease(user_id,lodge_id)
     async def stream():
         nonlocal position
-        started=last_heartbeat=time.monotonic()
-        yield 'retry: 3000\n'+frame('ready',{'type':'access.snapshot','id':str(lodge_id),'version':fingerprint},encode_cursor(token,lodge_id,user_id,fingerprint,position))
-        while time.monotonic()-started<MAX_STREAM_SECONDS:
-            if await request.is_disconnected():return
-            try:
-                position,changes,changed=await anyio.to_thread.run_sync(lambda:read_page(factory,token,user_id,lodge_id,position,fingerprint))
-            except HTTPException:
-                yield frame('access',{'type':'access.changed','id':str(lodge_id),'version':str(uuid.uuid4())});return
-            if changed:
-                yield frame('access',{'type':'access.changed','id':str(lodge_id),'version':str(uuid.uuid4())});return
-            for change in changes:
-                # All changes in a page share its safe checkpoint: the client
-                # must consume the full page before reconnecting from that ID.
-                yield frame('change',change)
-            if changes:
-                yield frame('checkpoint',{},encode_cursor(token,lodge_id,user_id,fingerprint,position))
-            if time.monotonic()-last_heartbeat>=HEARTBEAT_SECONDS:
-                yield ': keepalive\n'+frame('heartbeat',{},encode_cursor(token,lodge_id,user_id,fingerprint,position));last_heartbeat=time.monotonic()
-            await asyncio.sleep(POLL_SECONDS)
-    return StreamingResponse(stream(),media_type='text/event-stream',headers={'Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no','Vary':'Cookie, X-Expected-User-Id, X-Lodge-Context'})
+        try:
+            started=last_heartbeat=time.monotonic()
+            yield 'retry: 3000\n'+frame('ready',{'type':'access.snapshot','id':str(lodge_id),'version':fingerprint},encode_cursor(token,lodge_id,user_id,fingerprint,position))
+            while time.monotonic()-started<MAX_STREAM_SECONDS:
+                if await request.is_disconnected():return
+                try:
+                    position,changes,changed=await anyio.to_thread.run_sync(lambda:read_page(factory,token,user_id,lodge_id,position,fingerprint))
+                except HTTPException:
+                    yield frame('access',{'type':'access.changed','id':str(lodge_id),'version':str(uuid.uuid4())});return
+                if changed:
+                    yield frame('access',{'type':'access.changed','id':str(lodge_id),'version':str(uuid.uuid4())});return
+                for change in changes:
+                    # All changes in a page share its safe checkpoint: the client
+                    # must consume the full page before reconnecting from that ID.
+                    yield frame('change',change)
+                if changes:
+                    yield frame('checkpoint',{},encode_cursor(token,lodge_id,user_id,fingerprint,position))
+                if time.monotonic()-last_heartbeat>=HEARTBEAT_SECONDS:
+                    yield ': keepalive\n'+frame('heartbeat',{},encode_cursor(token,lodge_id,user_id,fingerprint,position));last_heartbeat=time.monotonic()
+                await asyncio.sleep(POLL_SECONDS)
+        finally:
+            with anyio.CancelScope(shield=True):
+                await anyio.to_thread.run_sync(lease.close)
+    return StreamingResponse(stream(),background=BackgroundTask(lease.close),media_type='text/event-stream',headers={'Cache-Control':'no-store, no-transform','X-Accel-Buffering':'no','Vary':'Cookie, X-Expected-User-Id, X-Lodge-Context'})

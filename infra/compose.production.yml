@@ -55,6 +55,9 @@ services:
     tmpfs: ["/tmp:rw,noexec,nosuid,size=32m,mode=1777"]
     logging: *logging
   web:
+    environment:
+      APP_ENV: production
+      MEDIA_PUBLIC_ORIGIN: https://${MEDIA_DOMAIN:?Set MEDIA_DOMAIN}
     ports: !reset []
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]

@@ -40,27 +40,33 @@ Open `infra/.env` in a text editor. Keep `APP_ENV=development` and the local HTT
 Build the API image:
 
 ```sh
-docker compose -f infra/docker-compose.yml build api
+docker compose --env-file infra/.env -f infra/docker-compose.yml build api
 ```
 
 Generate a key:
 
 ```sh
-docker compose -f infra/docker-compose.yml run --rm --no-deps api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+docker compose --env-file infra/.env -f infra/docker-compose.yml run --rm --no-deps api python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
 Copy the generated line into `infra/.env` after `MFA_ENCRYPTION_KEY=`. Keep it private and retain the same key for this database: changing it makes existing encrypted authenticator secrets unreadable. This enables real authenticator setup for the Super Admin.
 
-## 4. Start the application
+## 4. Configure sign-in email
+
+Every Lodge Admin, Group Admin, staff member and guest must enter a code delivered to their registered email after their password. A development activation link does **not** replace this later sign-in step. Configure Gmail/Google Workspace or business SMTP in `infra/.env` before testing ordinary sign-in. See [password and email verification](docs/EMAIL_SIGN_IN.md) for the exact settings. Gmail requires a Google App Password; use `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_USE_TLS=true`, `SMTP_USE_SSL=false`, your sender address and its App Password. Keep the existing encryption key. Never paste sender credentials into chat or source control.
+
+Worker and beat must stay running to deliver queued codes. Without configured email, ordinary sign-in fails closed; Super Admin retains authenticator MFA.
+
+## 5. Start the application
 
 ```sh
-docker compose -f infra/docker-compose.yml up -d --build
+docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
 ```
 
 Check services:
 
 ```sh
-docker compose -f infra/docker-compose.yml ps -a
+docker compose --env-file infra/.env -f infra/docker-compose.yml ps -a
 ```
 
 The migration, role-grant and storage-initialization services are one-time jobs; `Exited (0)` is normal for them. API, web, PostgreSQL, Redis, MinIO, worker and beat should remain running. A nonzero exit or unhealthy service needs investigation.
@@ -71,15 +77,15 @@ Open `http://localhost:8000/health` in your browser. It should report:
 {"status":"ok","database":"ok","redis":"ok"}
 ```
 
-## 5. Create your Super Admin
+## 6. Create your Super Admin
 
 ```sh
-docker compose -f infra/docker-compose.yml exec api python -m app.bootstrap_superadmin
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec api python -m app.bootstrap_superadmin
 ```
 
 Enter the owner’s email and full name. With SMTP configured, the owner receives an invitation to choose their own password. In development without SMTP, the command prints a private activation link; open it locally and set your password. No default login is included. Run this once per administrator email. See [Gmail and invitation setup](docs/EMAIL_AND_INVITATIONS.md) to configure real email delivery.
 
-## 6. Sign in and create a lodge
+## 7. Sign in and create a lodge
 
 Open **http://localhost:3000** in your laptop browser and sign in using the account you just created.
 
@@ -87,26 +93,26 @@ Visit **http://localhost:3000/settings** to set up MFA: add the displayed secret
 
 Return to **http://localhost:3000/super-admin** and register your lodge. Use a different email for the Lodge Admin; select a package and subscription dates that include today. Payments are handled outside the CRM.
 
-Email delivery is not configured by default. In development, the lodge registration screen provides an activation link/token for the new Lodge Admin instead of requiring SMTP. Activate that account, choose its password, then sign in with it to use the lodge dashboard. Your Super Admin account and Lodge Admin account are separate logins. Super Admin is platform-only and cannot open a lodge workspace, even if an old membership or selected lodge remains in the browser. To use the lodge workspace, activate the separate Lodge Admin account and sign in with it in a private browser window. Group Admin accounts can switch only among lodges explicitly assigned to them. No guest/staff/room sample data is preloaded; create your own test records.
+Email delivery is not configured by default. Development registration can provide a private activation link for the new Lodge Admin. Activate that account and choose its password; subsequent sign-in still requires the emailed code and the SMTP setup in step 4. Your Super Admin account and Lodge Admin account are separate logins. Super Admin is platform-only and cannot open a lodge workspace, even if an old membership or selected lodge remains in the browser. To use the lodge workspace, activate the separate Lodge Admin account and sign in with it in a private browser window. Group Admin accounts can switch only among lodges explicitly assigned to them. No guest/staff/room sample data is preloaded; create your own test records.
 
 ## Stop and start again
 
 Stop services while keeping data:
 
 ```sh
-docker compose -f infra/docker-compose.yml stop
+docker compose --env-file infra/.env -f infra/docker-compose.yml stop
 ```
 
 Resume:
 
 ```sh
-docker compose -f infra/docker-compose.yml up -d
+docker compose --env-file infra/.env -f infra/docker-compose.yml up -d
 ```
 
 Apply source changes:
 
 ```sh
-docker compose -f infra/docker-compose.yml up -d --build
+docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
 ```
 
 Do **not** run `docker compose down -v` unless you intend to permanently delete your local database and uploaded files.
@@ -116,14 +122,14 @@ Do **not** run `docker compose down -v` unless you intend to permanently delete 
 Service logs:
 
 ```sh
-docker compose -f infra/docker-compose.yml logs --tail=100 api web migrate db-grants minio minio-init
+docker compose --env-file infra/.env -f infra/docker-compose.yml logs --tail=100 api web migrate db-grants minio minio-init
 ```
 
 For build errors, capture the output of the failed build command; build failures do not necessarily appear in container logs.
 
 - **Cannot connect to Docker:** start Docker Desktop and wait until its engine is ready.
 - **Port already allocated:** stop another program using ports 3000, 8000, 9000 or 9001, then retry.
-- **MFA encryption not configured:** save a valid generated key in `infra/.env`, then run `docker compose -f infra/docker-compose.yml up -d --force-recreate api`.
+- **MFA encryption not configured:** save a valid generated key in `infra/.env`, then run `docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --force-recreate api`.
 - **Account already exists:** sign in with that account; do not recreate the same administrator.
 - **Lodge subscription denied:** use Super Admin to check subscription start/expiry and suspension status.
 - **Alpine/Go/PyPI download failure:** check internet, VPN/proxy and firewall access. MinIO builds require `dl-cdn.alpinelinux.org`, GitHub and Go module/checksum services. Keep TLS and checksum verification enabled.
@@ -153,3 +159,13 @@ Migration `0009_lodge_branding` runs automatically during the Compose upgrade. E
 ### Password + email verification
 
 Non-Super-Admin accounts (including Lodge/Group Admin, staff and guests) now need a one-time email code after their password. Configure SMTP and keep worker/beat running before testing a fresh sign-in. Super Admin still uses authenticator MFA. The upgrade signs out existing non-Super-Admin sessions. Existing invitation links still prove email ownership for initial activation. See [email sign-in and Gmail setup](docs/EMAIL_SIGN_IN.md); preserve the encryption keys in your existing `infra/.env`.
+
+## Sign-in or save failures
+
+For a correct password followed by an email-verification error, check configuration and services without exposing secrets:
+
+```sh
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec api python -m app.ops.diagnose
+```
+
+The command reports safe check names and next steps for email/encryption, migrations, the database role, Redis, worker scheduling and storage. After changing SMTP settings, recreate the affected services with the normal `up -d --build` command. Do not regenerate encryption keys or delete volumes to repair login. Allow up to a minute for the worker/scheduler heartbeat after startup. See [the December QA notes](docs/DECEMBER_QA.md) for test coverage and remaining acceptance.

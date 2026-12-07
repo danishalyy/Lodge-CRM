@@ -2,7 +2,8 @@
   "name": "lodge-crm-browser-checks",
   "private": true,
   "scripts": {
-    "test": "node --test account-isolation.test.cjs"
+    "test": "node --test account-isolation.test.cjs",
+    "test:live": "node live-workflows.cjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.0",

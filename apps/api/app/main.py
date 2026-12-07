@@ -1512,6 +1512,10 @@ def ensure_package(db:Session,lodge_id:str,minimum:str):
     sub=db.get(Subscription,lodge_id)
     if not sub or PACKAGE_LEVEL.get(sub.package,0)<PACKAGE_LEVEL[minimum]:raise HTTPException(403,f"This feature requires the {minimum} package or higher")
 
+def _name_guest(db, guest_id):
+    guest=db.get(Guest,guest_id) if guest_id else None
+    return f"{guest.first_name} {guest.last_name}".strip() if guest else None
+
 def _name_staff(db, sid):
     s=db.get(StaffProfile,sid) if sid else None
     return s.full_name if s else None

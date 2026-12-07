@@ -121,8 +121,14 @@ def masked_email(email):
 
 
 def issue(db, user, body, request, response, realm):
-    validate_email_configuration()
-    _cipher()
+    try:
+        validate_email_configuration()
+        _cipher()
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        # A stable, allowlisted signal; never return SMTP settings or secrets.
+        raise HTTPException(503, detail={"code": "SIGN_IN_EMAIL_UNAVAILABLE"}) from None
     now = datetime.now(timezone.utc)
     set_rls_context(db, None, False, str(user.id))
     binding = request.cookies.get(COOKIE) or new_token()

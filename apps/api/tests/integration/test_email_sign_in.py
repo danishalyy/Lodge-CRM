@@ -202,10 +202,22 @@ def test_account_changes_invalidate_an_issued_code(signin, change):
     assert a["client"].get("/api/v1/auth/me").status_code == 401
 
 
-def test_email_delivery_missing_fails_closed(signin, monkeypatch):
+@pytest.mark.parametrize(
+    "configuration", ["missing_host", "missing_sender", "bad_key", "conflicting_tls"]
+)
+def test_email_delivery_missing_fails_closed(signin, monkeypatch, configuration):
     a = signin
-    monkeypatch.setattr(settings, "smtp_host", "")
-    assert begin(a).status_code == 503
+    if configuration == "missing_host":
+        monkeypatch.setattr(settings, "smtp_host", "")
+    elif configuration == "missing_sender":
+        monkeypatch.setattr(settings, "smtp_from_email", "")
+    elif configuration == "bad_key":
+        monkeypatch.setattr(settings, "email_encryption_key", "invalid-test-key")
+    else:
+        monkeypatch.setattr(settings, "smtp_use_ssl", True)
+    response = begin(a)
+    assert response.status_code == 503
+    assert response.json() == {"detail": {"code": "SIGN_IN_EMAIL_UNAVAILABLE"}}
     assert a["client"].get("/api/v1/auth/me").status_code == 401
     with a["owner"]() as db:
         assert (

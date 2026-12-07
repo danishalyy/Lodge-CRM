@@ -4,7 +4,7 @@ A co-branded, multi-tenant lodge operations application with premium charcoal/iv
 
 **Current release status:** the security and reliability checkpoint is implemented and tested; the full documented product still requires completion and commercial acceptance. See [the hardening checkpoint](docs/RELEASE_HARDENING.md), [production setup and recovery](docs/PRODUCTION_OPERATIONS.md), and [the 63-item requirements register](docs/REQUIREMENTS_DELIVERY.md). Historical milestone notes below are not current readiness certification.
 
-Start with [LOCAL_SETUP.md](LOCAL_SETUP.md). Read the [application requirements review](docs/REQUIREMENTS_REVIEW.md) for the documented product scope and remaining functional gaps. See [the new design and screenshots](docs/UI_UX_DESIGN_SYSTEM.md) and [commercial release scope](docs/COMMERCIAL_RELEASE_PLAN.md).
+Start with [LOCAL_SETUP.md](LOCAL_SETUP.md). For login diagnostics and the latest reliability checks, see [December QA](docs/DECEMBER_QA.md). Read the [application requirements review](docs/REQUIREMENTS_REVIEW.md) for the documented product scope and remaining functional gaps. See [the new design and screenshots](docs/UI_UX_DESIGN_SYSTEM.md) and [commercial release scope](docs/COMMERCIAL_RELEASE_PLAN.md).
 
 ---
 
@@ -50,8 +50,8 @@ Copy the environment template and set the required secrets:
 
 ```bash
 cp .env.example infra/.env
-cd infra
-docker compose up --build
+# Configure SMTP and encryption as described in LOCAL_SETUP.md.
+docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --build
 ```
 
 Open:

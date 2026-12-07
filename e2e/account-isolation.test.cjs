@@ -1920,3 +1920,41 @@ test('production CSP uses fresh nonces, blocks untrusted inline code and restric
   await page.goto(origin+'/offline.html');const reloaded=page.waitForNavigation();await page.getByRole('button',{name:'Try again',exact:true}).click();await reloaded;
  }finally{await context.close();child.kill('SIGTERM')}
 });
+
+test('sign-in explains unavailable email verification without exposing server details',async()=>{
+ const context=await browser.newContext(),page=await context.newPage();
+ let known=true;
+ await page.route('**/api/v1/auth/login',r=>r.fulfill({status:503,json:{detail:known?{code:'SIGN_IN_EMAIL_UNAVAILABLE'}:'Traceback: private SMTP credentials and database details'}}));
+ try{
+  await page.goto(base+'/login');await page.getByLabel('Email',{exact:true}).fill('test@example.com');await page.getByLabel('Password',{exact:true}).fill('Synthetic test password 123!');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:'Email verification is unavailable.'}).waitFor();
+  assert.equal(await page.getByLabel('Email sign-in code',{exact:true}).count(),0);
+  known=false;await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByRole('alert').filter({hasText:'Something went wrong. Please try again shortly.'}).waitFor();assert.equal(await page.getByText(/private SMTP credentials/).count(),0);
+ }finally{await context.close()}
+});
+
+test('shared forms submit once while pending and allow retry after rejection',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount());await premiumFixtures(page);
+ let writes=0,release,entered;const ready=new Promise(r=>entered=r),pending=new Promise(r=>release=r);
+ await page.route('**/api/v1/lodges/premium-lodge/rooms',async r=>{
+  if(r.request().method()!=='POST')return r.fulfill({json:[]});
+  writes++;if(writes===1){entered();await pending;return r.fulfill({status:409,json:{detail:'A room with that name already exists'}})}
+  return r.fulfill({json:{id:'new-room'}});
+ });
+ try{
+  await page.goto(base+'/rooms');await page.getByRole('button',{name:'Add room',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByLabel('Name',{exact:true}).fill('Test suite');await dialog.getByLabel('Type',{exact:true}).fill('Suite');
+  await dialog.locator('form').evaluate(form=>{form.requestSubmit();form.requestSubmit()});await ready;assert.equal(writes,1);assert.equal(await dialog.locator('form').getAttribute('aria-busy'),'true');
+  release();await dialog.getByRole('alert').filter({hasText:'A room with that name already exists'}).waitFor();await dialog.locator('form:not([aria-busy])').waitFor();await dialog.getByRole('button',{name:'Create unit',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(writes,2);
+ }finally{release?.();await context.close()}
+});
+
+test('guest request type uses readable choices with API-compatible values',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount());await premiumFixtures(page);let body;
+ await page.route('**/api/v1/lodges/premium-lodge/guests',r=>r.fulfill({json:[{id:'guest-1',name:'QA Guest'}]}));
+ await page.route('**/api/v1/lodges/premium-lodge/requests',r=>{if(r.request().method()==='POST'){body=r.request().postDataJSON();return r.fulfill({json:{id:'request-1'}})}return r.fulfill({json:[]})});
+ try{
+  await page.goto(base+'/requests');await page.getByRole('button',{name:'Add request',exact:true}).click();const dialog=page.getByRole('dialog');const type=dialog.getByLabel('Request type',{exact:true});
+  assert.deepEqual(await type.locator('option').evaluateAll(options=>options.map(o=>o.value)),['housekeeping','maintenance','transport','food_beverage','activity','amenity','concierge','other']);
+  await type.selectOption({label:'Housekeeping'});await dialog.getByLabel('Description',{exact:true}).fill('Please deliver extra towels');await dialog.getByRole('button',{name:'Create request',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(body.request_type,'housekeeping');
+ }finally{await context.close()}
+});

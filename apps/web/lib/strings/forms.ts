@@ -23,7 +23,8 @@ export const formCopy = {
   conflict: "This record has changed or already exists. Refresh and try again.",
   unavailable: "Something went wrong. Please try again shortly.",
   failed: "We could not complete this request. Please try again.",
-  connection: "Connection interrupted. Check the record before trying again.",
+  connection:
+    "Unable to reach SafariOS. Check your connection and try again. If you were saving, check the record before retrying.",
   showPassword: "Show password",
   hidePassword: "Hide password",
   passwordRule:

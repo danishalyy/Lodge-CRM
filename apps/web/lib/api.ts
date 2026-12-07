@@ -2,6 +2,7 @@ import type { EmailProof } from "@/components/EmailOtpFields";
 import { clearOfflineUser } from "./offlineWildlife";
 import { clearPushDevice } from "./device-state";
 import { storeFormatting } from "./formatting";
+import { emailSignInCopy } from "./strings/email-sign-in";
 import { formCopy } from "./strings/forms";
 import { originatingForm } from "./form-submission";
 import { actionFeedback } from "./action-feedback";
@@ -103,6 +104,20 @@ export function formatApiError(status: number, payload: unknown): ApiError {
     payload && typeof payload === "object" && "detail" in payload
       ? (payload as { detail: unknown }).detail
       : undefined;
+  if (
+    status === 503 &&
+    detail &&
+    typeof detail === "object" &&
+    !Array.isArray(detail) &&
+    "code" in detail &&
+    detail.code === "SIGN_IN_EMAIL_UNAVAILABLE"
+  )
+    return new ApiError(
+      emailSignInCopy.unavailable,
+      status,
+      {},
+      "SIGN_IN_EMAIL_UNAVAILABLE",
+    );
   const fields: Record<string, string> = {};
   if (Array.isArray(detail)) {
     for (const issue of detail) {
@@ -221,6 +236,13 @@ async function request<T>(path: string, init: RequestOptions = {}): Promise<T> {
 async function networkRequest<T>(path: string, init: RequestOptions = {}) {
   const { silent, ...fetchInit } = init;
   const form = originatingForm();
+  const reportFormError = (message: string) => {
+    // Authentication screens already render their own in-form error summary.
+    if (!/^\/api\/v1\/(guest\/)?auth\//.test(path))
+      form?.dispatchEvent(
+        new CustomEvent("safarios-form-error", { detail: message }),
+      );
+  };
   const headers = new Headers(init.headers || {});
   const expectedUser = getActiveUserId();
   const activeLodge = getActiveLodgeId();
@@ -247,7 +269,9 @@ async function networkRequest<T>(path: string, init: RequestOptions = {}) {
     headers,
     credentials: "include",
     cache: "no-store",
-  }).catch((error) => {
+  }).catch(() => {
+    const error = new ApiError(formCopy.connection, 0);
+    reportFormError(error.message);
     if (
       !silent &&
       init.method &&
@@ -272,6 +296,7 @@ async function networkRequest<T>(path: string, init: RequestOptions = {}) {
     if ([401, 403, 409].includes(res.status)) invalidateData();
     const payload = await res.json().catch(() => null);
     const error = formatApiError(res.status, payload);
+    reportFormError(error.message);
     if (
       res.status === 403 &&
       error.code?.includes("not enabled for this lodge subscription") &&

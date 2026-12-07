@@ -33,6 +33,11 @@ jobs:
           cache: pip
           cache-dependency-path: apps/api/requirements.lock.txt
       - run: pip install -r requirements.lock.txt
+      - name: Reject undefined Python references
+        run: |
+          python -m venv /tmp/safarios-lint
+          /tmp/safarios-lint/bin/pip install ruff==0.14.5
+          /tmp/safarios-lint/bin/ruff check --select F821,F822 app
       - run: python -m pytest -q -p no:cacheprovider --tb=short
       - name: Audit Python dependencies
         run: |

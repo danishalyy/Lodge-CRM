@@ -26,7 +26,7 @@ export default function ChatComposer({
   }, [question]);
   return (
     <div className="aiComposerDock">
-      <Form className="aiComposer" onSubmit={onSubmit}>
+      <Form className="aiComposer" onSubmit={onSubmit} showApiErrors={false}>
         <Field label={<span className="sr-only">{copy.question}</span>}>
           <textarea
             ref={input}

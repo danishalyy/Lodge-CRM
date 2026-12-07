@@ -1,4 +1,5 @@
 "use client";
+import { staffRequestTypes } from "@/lib/strings/requests";
 import { actionLabel } from "@/lib/friendly";
 import { workflowColumns, nextStatuses } from "@/lib/status-transitions";
 import { useInstantRows, useDataRefresh } from "@/lib/use-instant-actions";
@@ -176,7 +177,10 @@ export default function GuestRequestsPage() {
         <div>
           <span className="eyebrow">GUEST SERVICE</span>
           <h1>Guest Requests</h1>
-          <p>Requests from guests. Give each one to a team member and follow it until it is done.</p>
+          <p>
+            Requests from guests. Give each one to a team member and follow it
+            until it is done.
+          </p>
         </div>
         {canManage && (
           <button
@@ -314,7 +318,11 @@ export default function GuestRequestsPage() {
                             }
                           >
                             {next[r.status]
-                              ? actionLabel("requests", next[r.status]!, r.status)
+                              ? actionLabel(
+                                  "requests",
+                                  next[r.status]!,
+                                  r.status,
+                                )
                               : "Update"}
                           </button>{" "}
                           <button
@@ -362,12 +370,13 @@ export default function GuestRequestsPage() {
               </select>
             </Field>
             <Field label="Request type">
-              <input
-                className="field"
-                name="request_type"
-                required
-                placeholder="Housekeeping, dietary, transfer…"
-              />
+              <select className="select" name="request_type" required>
+                {Object.entries(staffRequestTypes).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
             </Field>
             <Field label="Description">
               <textarea className="textarea" name="description" required />

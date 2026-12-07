@@ -1,4 +1,6 @@
 export const emailSignInCopy = {
+  unavailable:
+    "Email verification is unavailable. Contact your SafariOS administrator to check email delivery, then try again.",
   title: "Check your email",
   code: "Email sign-in code",
   sent: (email: string) => `A sign-in code has been queued for ${email}.`,

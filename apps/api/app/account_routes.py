@@ -104,7 +104,13 @@ def _mail_status(row):
 def platform_email(actor: User = Depends(require_super_admin), db=Depends(get_db)):
     set_rls_context(db, None, True, str(actor.id))
     rows = db.scalars(select(AccountEmail).join(User,User.id==AccountEmail.user_id).where(User.is_guest.is_(False)).order_by(AccountEmail.created_at.desc()).limit(100)).all()
-    return {'configured': email_configured(), 'provider': 'Gmail / Google Workspace' if settings.smtp_host.lower() == 'smtp.gmail.com' else 'SMTP',
+    from .email_service import validate_email_configuration, _cipher
+    sign_in_email_ready=True
+    try:
+        validate_email_configuration();_cipher()
+    except HTTPException:
+        sign_in_email_ready=False
+    return {'configured': email_configured(), 'sign_in_email_ready':sign_in_email_ready, 'provider': 'Gmail / Google Workspace' if settings.smtp_host.lower() == 'smtp.gmail.com' else 'SMTP',
             'sender': settings.smtp_from_email or None, 'encrypted_transport': settings.smtp_use_tls or settings.smtp_use_ssl,
             'outbox_encryption_configured': bool(settings.email_encryption_key or settings.mfa_encryption_key),
             'account_deliveries': [_mail_status(row) for row in rows]}

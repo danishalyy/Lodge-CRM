@@ -133,6 +133,13 @@ def issue_invitation(db, user, *, lodge=None, creator_id=None):
         result["activation_token"] = raw
         result["delivery_status"] = "development_link"
         return result
+    try:
+        validate_email_configuration()
+        _cipher()
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        raise HTTPException(503,detail={"code":"INVITATION_EMAIL_UNAVAILABLE"}) from None
     group=db.scalar(select(LodgeGroup).where(LodgeGroup.admin_user_id==user.id,LodgeGroup.is_active.is_(True))) if not lodge and not user.is_super_admin else None
     name = (lodge.brand_name or lodge.name) if lodge else (group.name+" group") if group else "SafariOS platform"
     link = f"{settings.public_web_url.rstrip('/')}/activate#token={raw}"

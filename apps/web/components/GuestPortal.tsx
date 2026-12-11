@@ -510,7 +510,7 @@ export default function GuestPortal({
             <Field label={c.email}>
               <input
                 className="field"
-                readOnly={!!emailFlow.challenge}
+                readOnly={busy || !!emailFlow.challenge}
                 name="email"
                 type="email"
                 value={email}
@@ -520,7 +520,7 @@ export default function GuestPortal({
             </Field>
             <PasswordField
               label={c.password}
-              readOnly={!!emailFlow.challenge}
+              readOnly={busy || !!emailFlow.challenge}
               name="password"
               autoComplete="current-password"
               value={password}

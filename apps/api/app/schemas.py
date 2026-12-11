@@ -34,6 +34,11 @@ class LodgeCreate(StrictModel):
     admin_email: EmailStr
     admin_name: str = Field(min_length=2, max_length=180)
 
+    @field_validator('name', 'admin_name', 'location', mode='before')
+    @classmethod
+    def trim_identity(cls, value):
+        return value.strip() if isinstance(value,str) else value
+
 
     @field_validator('timezone')
     @classmethod

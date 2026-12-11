@@ -46,6 +46,13 @@ export function Form({
         onInput={(event) => {
           props.onInput?.(event);
           const control = event.target as HTMLInputElement;
+          if (
+            summary === formCopy.review &&
+            !Object.keys(errors).some(
+              (key) => key !== (control.name || control.id),
+            )
+          )
+            setSummary("");
           setErrors((previous) => {
             const next = { ...previous };
             delete next[control.name || control.id];
@@ -53,6 +60,7 @@ export function Form({
           });
         }}
         onSubmit={(event) => {
+          if (event.defaultPrevented) return;
           event.preventDefault();
           if (submitting.current) return;
           const next: Record<string, string> = {};
@@ -86,11 +94,9 @@ export function Form({
           setErrors(next);
           setSummary("");
           if (Object.keys(next).length) {
-            setSummary(formCopy.review);
-            const first = Array.from(event.currentTarget.elements).find(
-              (item) => next[item.getAttribute("name") || item.id],
+            event.currentTarget.dispatchEvent(
+              new CustomEvent("safarios-field-errors", { detail: next }),
             );
-            if (first instanceof HTMLElement) first.focus();
             return;
           }
           submitting.current = true;

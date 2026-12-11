@@ -215,10 +215,11 @@ def commit_or_conflict(db: Session, message: str = "A record with these values a
         raise HTTPException(409, message)
 
 
-def subscription_status(sub: Subscription | None):
+def subscription_status(sub: Subscription | None, lodge: Lodge | None = None):
     if not sub:
         return "Unavailable"
-    today = date.today()
+    from .services.clock import lodge_day
+    today = lodge_day(lodge)
     if sub.suspended:
         return "Suspended"
     if today < sub.start_date:
@@ -554,7 +555,7 @@ def me(user: User = Depends(current_user), db: Session = Depends(get_db)):
                 "mfa_recommended":has_permission(db,m,"lodge.settings.manage"),
                 "role": display_role, "role_key": role.key if role else "", "custom_role_id": str(m.custom_role_id) if m.custom_role_id else None,
                 "department_id": str(m.department_id) if m.department_id else None,
-                "permissions": list(perm_keys), "subscription_status": subscription_status(sub),
+                "permissions": list(perm_keys), "subscription_status": subscription_status(sub,lodge),
                 "package": sub.package if sub else None, "entitlements":plan_features,
             })
     return {"id": str(user.id), "email": user.email, "email_verified": bool(user.email_verified_at), "full_name": user.full_name, "is_super_admin": user.is_super_admin, "mfa_enabled":bool(user.mfa_enabled_at) if user.is_super_admin else True, "authentication_method":"authenticator" if user.is_super_admin else "email_otp", "groups": [] if user.is_super_admin else [{"id":str(g.id),"name":g.name} for g in db.scalars(select(LodgeGroup).where(LodgeGroup.admin_user_id==user.id,LodgeGroup.is_active.is_(True))).all()], "memberships": memberships}
@@ -636,7 +637,7 @@ def dashboard(lodge_id: str, user: User = Depends(require_permission("dashboard.
     return {
         "lodge":{"id":str(lodge.id),"name":lodge.name,"location":lodge.location,"branding":lodge_branding(lodge)},
         "scope":scope,
-        "subscription":{"package":sub.package if sub else None,"status":subscription_status(sub),"expiry_date":sub.expiry_date.isoformat() if sub else None},
+        "subscription":{"package":sub.package if sub else None,"status":subscription_status(sub,lodge),"expiry_date":sub.expiry_date.isoformat() if sub else None},
         "metrics":{"guests_in_house":guests_in_house,"arrivals_today":arrivals,"departures_today":departures,"open_tasks":open_tasks,"overdue_tasks":overdue,"maintenance_open":maintenance_open,"activities_today":activities_today,"transfers_today":transfers_today,"vehicles_unavailable":vehicles_unavailable},
         "attention":attention,"events":events,
     }
@@ -730,7 +731,7 @@ def list_lodges(user: User = Depends(require_super_admin), db: Session = Depends
         s = db.get(Subscription, l.id)
         admin=db.scalar(select(User).join(Membership,Membership.user_id==User.id).join(Role,Role.id==Membership.role_id).where(Membership.lodge_id==l.id,Membership.is_active.is_(True),Role.key=="lodge_admin").order_by(User.created_at).limit(1))
         administrator={"id":str(admin.id),"email":admin.email,"name":admin.full_name,**account_email_status(db,admin)} if admin else None
-        out.append({"id": str(l.id), "administrator":administrator, "name": l.name, "branding":lodge_branding(l), "location": l.location, "status": l.status, "subscription_status": subscription_status(s), "subscription": ({"package": s.package, "start_date": s.start_date.isoformat(), "expiry_date": s.expiry_date.isoformat(), "suspended": s.suspended} if s else None)})
+        out.append({"id": str(l.id), "administrator":administrator, "name": l.name, "branding":lodge_branding(l), "location": l.location, "status": l.status, "subscription_status": subscription_status(s,l), "subscription": ({"package": s.package, "start_date": s.start_date.isoformat(), "expiry_date": s.expiry_date.isoformat(), "suspended": s.suspended} if s else None)})
     return out
 
 
@@ -740,13 +741,15 @@ def create_lodge(body: LodgeCreate, request: Request, user: User = Depends(requi
     if body.expiry_date < body.start_date:
         raise HTTPException(422, "Expiry date must be on or after start date")
     if db.scalar(select(Lodge).where(func.lower(Lodge.name) == body.name.lower())):
-        raise HTTPException(409, "A lodge with this name already exists")
+        raise HTTPException(409, detail={"code":"LODGE_NAME_IN_USE"})
+    if not db.scalar(select(Plan.key).where(Plan.key==body.package,Plan.is_active.is_(True))):
+        raise HTTPException(422, detail={"code":"PACKAGE_UNAVAILABLE"})
+    admin = db.scalar(select(User).where(User.email == body.admin_email.lower()))
+    if admin:raise HTTPException(409,detail={"code":"ADMIN_EMAIL_IN_USE"})
     lodge = Lodge(name=body.name.strip(), location=body.location.strip(), timezone=body.timezone, protected_species=body.protected_species)
     db.add(lodge); db.flush()
     db.add(Subscription(lodge_id=lodge.id, package=body.package, start_date=body.start_date, expiry_date=body.expiry_date))
-    admin = db.scalar(select(User).where(User.email == body.admin_email.lower()))
     activation_token = None
-    if admin:raise HTTPException(409,"This administrator email cannot be assigned to a new lodge")
     if not admin:
         admin = User(email=body.admin_email.lower(), full_name=body.admin_name.strip(), password_hash=hash_password(new_token()+new_token()), is_active=False)
         db.add(admin); db.flush()
@@ -777,9 +780,9 @@ def update_subscription(lodge_id: str, body: SubscriptionUpdate, request: Reques
     if sub.expiry_date < sub.start_date:
         raise HTTPException(422, "Expiry date must be on or after start date")
     audit(db, request, sub.lodge_id, user.id, "subscription.updated", "subscription", str(sub.lodge_id))
-    event(db, sub.lodge_id, user.id, "subscription.updated", "subscription", str(sub.lodge_id), f"Subscription changed to {sub.package}; status {subscription_status(sub)}")
+    event(db, sub.lodge_id, user.id, "subscription.updated", "subscription", str(sub.lodge_id), f"Subscription changed to {sub.package}; status {subscription_status(sub,db.get(Lodge,lodge_id))}")
     db.commit()
-    return {"ok": True, "status": subscription_status(sub)}
+    return {"ok": True, "status": subscription_status(sub,db.get(Lodge,lodge_id))}
 
 
 def _plans_payload(db):

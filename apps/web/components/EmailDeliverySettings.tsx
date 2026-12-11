@@ -2,6 +2,7 @@
 import { TableScroll } from "@/components/ui/table-scroll";
 
 import { readableLabel } from "@/lib/strings/content";
+import { registrationCopy } from "@/lib/strings/registration";
 import { useEffect, useState } from "react";
 import { superApi } from "@/lib/api";
 export default function EmailDeliverySettings() {
@@ -81,9 +82,16 @@ export default function EmailDeliverySettings() {
               ? "configured"
               : "not configured"}
           </p>
+          {data.sign_in_email_ready === false && (
+            <p role="alert" className="dangerText">
+              {registrationCopy.emailConfigurationInvalid}
+            </p>
+          )}
           <button
             className="button primary"
-            disabled={!!busy || !data.configured}
+            disabled={
+              !!busy || !data.configured || data.sign_in_email_ready === false
+            }
             onClick={() => act()}
           >
             {busy === "test" ? "Queuing…" : "Send test to my email"}

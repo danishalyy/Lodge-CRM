@@ -2,7 +2,7 @@
 
 import os, sys, subprocess, threading, socketserver, json, time, tempfile, socket
 from pathlib import Path
-from datetime import date, timedelta
+from datetime import date, timedelta, datetime, timezone
 from uuid import uuid4
 from cryptography.fernet import Fernet
 
@@ -99,11 +99,13 @@ no_proxy = os.environ.get("NO_PROXY", os.environ.get("no_proxy", "localhost,127.
 os.environ["NO_PROXY"] = os.environ["no_proxy"] = no_proxy + "," + storage_host
 sys.path.insert(0, str(ROOT / "apps/api"))
 from app.models import User, Lodge, Membership, Role, Subscription
-from app.security import hash_password
+from app.security import hash_password, encrypt_mfa_secret
+import pyotp
 from sqlalchemy import select
 import secrets
 
 password = secrets.token_urlsafe(24)
+platform_secret = pyotp.random_base32()
 with owner() as db:
     user = User(
         email="owner-" + uuid4().hex + "@example.com",
@@ -111,7 +113,15 @@ with owner() as db:
         password_hash=hash_password(password),
     )
     lodge = Lodge(name="Disposable QA Lodge", timezone="Africa/Johannesburg")
-    db.add_all([user, lodge])
+    platform = User(
+        email="platform-" + uuid4().hex + "@example.com",
+        full_name="QA Platform Operator",
+        password_hash=hash_password(password),
+        is_super_admin=True,
+        mfa_enabled_at=datetime.now(timezone.utc),
+        mfa_secret_encrypted=encrypt_mfa_secret(platform_secret),
+    )
+    db.add_all([user, lodge, platform])
     db.flush()
     role = db.scalar(select(Role).where(Role.key == "lodge_admin"))
     db.add(Membership(user_id=user.id, lodge_id=lodge.id, role_id=role.id))
@@ -132,6 +142,11 @@ with owner() as db:
         "base": "http://127.0.0.1:3109",
         "mailbox": str(OUT / "mailbox.json"),
         "disposable": True,
+        "platform": {
+            "email": platform.email,
+            "password": password,
+            "totpSecret": platform_secret,
+        },
     }
 from PIL import Image
 

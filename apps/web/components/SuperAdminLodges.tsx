@@ -14,6 +14,8 @@ import Drawer from "./Drawer";
 import PackageComparison from "./PackageComparison";
 import { accessCopy } from "@/lib/strings/access";
 import { ConfirmDialog } from "./ui/confirm-dialog";
+import Link from "next/link";
+import { registrationCopy as registration } from "@/lib/strings/registration";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -125,12 +127,29 @@ export default function SuperAdminLodges() {
         fields.some((f) => ["package", "start_date", "expiry_date"].includes(f))
       )
         setRegistrationStep(1);
+      else if (fields.some((f) => ["admin_email", "admin_name"].includes(f)))
+        setRegistrationStep(2);
+      const form =
+        event.target instanceof HTMLFormElement ? event.target : null;
+      requestAnimationFrame(() => {
+        if (form?.isConnected)
+          form
+            .querySelector<HTMLElement>(
+              '[aria-invalid="true"]:not([type="hidden"])',
+            )
+            ?.focus();
+      });
     };
     document.addEventListener("safarios-field-errors", receive, true);
     return () =>
       document.removeEventListener("safarios-field-errors", receive, true);
   }, []);
   function continueRegistration(form: HTMLFormElement) {
+    if (
+      registrationStep === 1 &&
+      (plansLoading || planError || !selectedPackage)
+    )
+      return;
     const section =
       form.querySelectorAll<HTMLElement>(".formSection")[registrationStep];
     const errors: Record<string, string> = {};
@@ -144,6 +163,15 @@ export default function SuperAdminLodges() {
               ? "Complete this field."
               : "Enter a valid value.";
       });
+    if (registrationStep === 1 && !Object.keys(errors).length) {
+      const start = (form.elements.namedItem("start_date") as HTMLInputElement)
+        ?.value;
+      const expiry = (
+        form.elements.namedItem("expiry_date") as HTMLInputElement
+      )?.value;
+      if (start && expiry && expiry < start)
+        errors.expiry_date = registration.expiryBeforeStart;
+    }
     if (Object.keys(errors).length) {
       form.dispatchEvent(
         new CustomEvent("safarios-field-errors", { detail: errors }),
@@ -156,6 +184,9 @@ export default function SuperAdminLodges() {
 
   const [selectedPackage, setSelectedPackage] = useState("");
   const [plans, setPlans] = useState<any[]>([]);
+  const [planError, setPlanError] = useState("");
+  const [plansLoading, setPlansLoading] = useState(true);
+  const [emailNeedsAttention, setEmailNeedsAttention] = useState(false);
   const [pendingRemoval, setPendingRemoval] = useState<z.infer<
     typeof brandingSchema
   > | null>(null);
@@ -177,18 +208,42 @@ export default function SuperAdminLodges() {
     [removeLogo, setRemoveLogo] = useState(false);
   const load = async () => {
     setLoading(true);
+    setPlansLoading(true);
     try {
-      const [lodges, packages] = await Promise.all([
+      const [lodges, packages, email] = await Promise.allSettled([
         superApi.lodges(),
         superApi.plans(),
+        superApi.emailStatus(),
       ]);
-      setRows(lodges);
-      setPlans(packages);
-      setSelectedPackage((value) => value || packages[0]?.key || "");
+      if (lodges.status === "fulfilled") setRows(lodges.value);
+      else
+        setError(
+          lodges.reason instanceof Error
+            ? lodges.reason.message
+            : "Unable to load lodges.",
+        );
+      if (packages.status === "fulfilled" && Array.isArray(packages.value)) {
+        setPlans(packages.value);
+        setPlanError(packages.value.length ? "" : registration.packagesEmpty);
+        setSelectedPackage((value) =>
+          packages.value.some((p: any) => p.key === value)
+            ? value
+            : packages.value[0]?.key || "",
+        );
+      } else {
+        setPlans([]);
+        setPlanError(registration.packagesFailed);
+      }
+      if (email.status === "fulfilled")
+        setEmailNeedsAttention(
+          email.value?.sign_in_email_ready === false ||
+            email.value?.configured === false,
+        );
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to load lodges.");
     } finally {
       setLoading(false);
+      setPlansLoading(false);
     }
   };
   useEffect(() => {
@@ -243,10 +298,11 @@ export default function SuperAdminLodges() {
         admin_name: String(f.get("admin_name")),
       });
       created = true;
-      if (result.activation_token)
-        setActivation(
-          `${location.origin}/activate#token=${encodeURIComponent(result.activation_token)}`,
-        );
+      setActivation(
+        result.activation_token
+          ? `${location.origin}/activate#token=${encodeURIComponent(result.activation_token)}`
+          : "",
+      );
       if (logo)
         await superApi.updateBranding(result.id, {
           display_name: String(f.get("name")),
@@ -314,6 +370,7 @@ export default function SuperAdminLodges() {
             setOpen(true);
             setError("");
             setFile(null);
+            setActivation("");
           }}
         >
           + Register lodge
@@ -463,14 +520,16 @@ export default function SuperAdminLodges() {
                     <button
                       className="button"
                       onClick={async () => {
+                        setActivation("");
                         try {
                           const r = await superApi.resendInvitation(
                             lodge.administrator!.id,
                           );
-                          if (r.activation_token)
-                            setActivation(
-                              `${location.origin}/activate#token=${r.activation_token}`,
-                            );
+                          setActivation(
+                            r.activation_token
+                              ? `${location.origin}/activate#token=${encodeURIComponent(r.activation_token)}`
+                              : "",
+                          );
 
                           await load();
                         } catch (e: any) {
@@ -556,6 +615,14 @@ export default function SuperAdminLodges() {
               <UiIcon name="close" />
             </button>
           </div>
+          {emailNeedsAttention && (
+            <div role="status">
+              <p>{registration.emailUnavailable}</p>
+              <Link href="/super-admin/settings">
+                {registration.emailSettings}
+              </Link>
+            </div>
+          )}
           <ol className="registrationSteps" aria-label="Registration steps">
             {[ui.property, ui.subscriptionStep, ui.administrator].map(
               (title, index) => (
@@ -577,11 +644,15 @@ export default function SuperAdminLodges() {
           </ol>
           <Form
             onSubmit={add}
+            onSubmitCapture={(event) => {
+              if (registrationStep < 2) event.preventDefault();
+            }}
             onKeyDown={(event) => {
               if (
                 event.key === "Enter" &&
                 registrationStep < 2 &&
-                (event.target as HTMLElement).tagName !== "TEXTAREA" &&
+                !event.defaultPrevented &&
+                (event.target as HTMLElement).tagName === "INPUT" &&
                 (event.target as HTMLElement).getAttribute("role") !==
                   "combobox"
               ) {
@@ -598,6 +669,7 @@ export default function SuperAdminLodges() {
                   className="field"
                   name="name"
                   required
+                  minLength={2}
                   maxLength={180}
                   placeholder="e.g. Acacia River Lodge"
                 />
@@ -631,21 +703,39 @@ export default function SuperAdminLodges() {
             </section>
             <section className="formSection" hidden={registrationStep !== 1}>
               <h2>02 / Subscription</h2>
+              {plansLoading && (
+                <p role="status">{registration.loadingPackages}</p>
+              )}
               <Field label="Package">
                 <select
                   id="property-package"
                   className="field"
                   name="package"
+                  required
+                  disabled={busy || plansLoading || !plans.length}
                   value={selectedPackage}
                   onChange={(e) => setSelectedPackage(e.target.value)}
                 >
                   {plans.map((plan) => (
                     <option key={plan.key} value={plan.key}>
-                      {plan.name} — {plan.description}
+                      {plan.name}
                     </option>
                   ))}
                 </select>
               </Field>
+              {planError && (
+                <div role="alert">
+                  <p>{planError}</p>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    onClick={() => void load()}
+                    disabled={plansLoading}
+                  >
+                    {registration.retryPackages}
+                  </button>
+                </div>
+              )}
               <p className="fieldHint" aria-live="polite">
                 {
                   plans.find((plan) => plan.key === selectedPackage)
@@ -699,6 +789,7 @@ export default function SuperAdminLodges() {
                   className="field"
                   name="admin_name"
                   required
+                  minLength={2}
                 />
               </Field>
               <Field label="Email address">
@@ -742,6 +833,10 @@ export default function SuperAdminLodges() {
                 <button
                   type="button"
                   className="button primary"
+                  disabled={
+                    registrationStep === 1 &&
+                    (plansLoading || !selectedPackage || !!planError)
+                  }
                   onClick={(event) => {
                     const form = event.currentTarget.closest("form");
                     if (form) continueRegistration(form);
@@ -750,7 +845,12 @@ export default function SuperAdminLodges() {
                   {ui.continue}
                 </button>
               ) : (
-                <button className="button primary" disabled={busy}>
+                <button
+                  className="button primary"
+                  disabled={
+                    busy || plansLoading || !!planError || !selectedPackage
+                  }
+                >
                   {busy ? "Registering…" : "Register lodge"}
                 </button>
               )}

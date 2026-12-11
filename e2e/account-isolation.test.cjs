@@ -1958,3 +1958,54 @@ test('guest request type uses readable choices with API-compatible values',async
   await type.selectOption({label:'Housekeeping'});await dialog.getByLabel('Description',{exact:true}).fill('Please deliver extra towels');await dialog.getByRole('button',{name:'Create request',exact:true}).click();await dialog.waitFor({state:'hidden'});assert.equal(body.request_type,'housekeeping');
  }finally{await context.close()}
 });
+
+test('registration package keyboard selection stays on subscription step',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount(true));await premiumFixtures(page);
+ try{
+  await page.goto(base+'/super-admin/lodges');await page.getByRole('button',{name:'+ Register lodge',exact:true}).click();await page.getByLabel('Lodge name',{exact:true}).fill('Package keyboard test');await page.getByRole('button',{name:'Continue',exact:true}).click();
+  const choice=page.getByLabel('Package',{exact:true});await choice.selectOption('Premium');await choice.press('Enter');
+  assert.equal(await choice.isVisible(),true,'Choosing a package must not advance or submit the wizard');assert.equal(await choice.inputValue(),'Premium');
+ }finally{await context.close()}
+});
+
+test('registration explains package loading failure and retries without losing property data',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount(true));await premiumFixtures(page);let broken=true;
+ await page.route('**/api/v1/platform/plans',r=>broken?r.fulfill({status:503,json:{detail:'unavailable'}}):r.fallback());
+ try{
+  await page.goto(base+'/super-admin/lodges');await page.getByRole('button',{name:'+ Register lodge',exact:true}).click();await page.getByLabel('Lodge name',{exact:true}).fill('Preserved lodge draft');await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByText('Unable to load subscription packages. Retry before continuing.',{exact:true}).waitFor();assert.equal(await page.getByRole('button',{name:'Continue',exact:true}).isDisabled(),true);
+  broken=false;await page.getByRole('button',{name:'Reload packages',exact:true}).click();await page.getByLabel('Package',{exact:true}).locator('option').first().waitFor({state:'attached'});await page.getByLabel('Package',{exact:true}).selectOption('Premium');await page.getByRole('button',{name:'Back',exact:true}).click();assert.equal(await page.getByLabel('Lodge name',{exact:true}).inputValue(),'Preserved lodge draft');
+ }finally{await context.close()}
+});
+
+test('registration distinguishes an existing valid admin email from an invalid address',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount(true));await premiumFixtures(page);
+ await page.route('**/api/v1/platform/lodges',r=>r.request().method()==='POST'?r.fulfill({status:409,json:{detail:{code:'ADMIN_EMAIL_IN_USE'}}}):r.fulfill({json:[]}));
+ try{
+  await page.goto(base+'/super-admin/lodges');await page.getByRole('button',{name:'+ Register lodge',exact:true}).click();await page.getByLabel('Lodge name',{exact:true}).fill('Lodge email conflict');await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByRole('button',{name:'Continue',exact:true}).click();await page.getByLabel('Full name',{exact:true}).fill('Existing Owner');await page.getByLabel('Email address',{exact:true}).fill('existing.owner@gmail.com');await page.getByRole('button',{name:'Register lodge',exact:true}).click();await page.getByLabel('Email address',{exact:true}).locator('..').getByRole('alert').filter({hasText:'An account already uses this email.'}).waitFor();assert.equal(await page.getByText('Enter a valid email address.',{exact:true}).count(),0);
+ }finally{await context.close()}
+});
+
+test('changing credentials clears an unfinished platform factor and legacy passwords reach email verification',async()=>{
+ const context=await browser.newContext(),page=await context.newPage();const calls=[];
+ await page.route('**/api/v1/auth/login',r=>{const body=r.request().postDataJSON();calls.push(body);return body.email==='platform@example.com'?r.fulfill({status:401,json:{detail:'MFA_REQUIRED'}}):r.fulfill({status:202,json:{status:'email_otp_required',challenge_token:'private-fixture-challenge-token',masked_email:'l•••@example.com',expires_in:300,resend_after:60}})});
+ try{
+  await page.goto(base+'/login');await page.getByLabel('Email',{exact:true}).fill('platform@example.com');await page.getByLabel('Password',{exact:true}).fill('A platform passphrase 123!');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByLabel('Authenticator code',{exact:true}).waitFor();await page.getByLabel('Email',{exact:true}).fill('lodge@example.com');assert.equal(await page.getByLabel('Authenticator code',{exact:true}).count(),0);await page.getByLabel('Password',{exact:true}).fill('Legacy123!');await page.getByRole('button',{name:'Sign in',exact:true}).click();await page.getByLabel('Email sign-in code',{exact:true}).waitFor();assert.equal(calls.at(-1).password,'Legacy123!');assert.equal(calls.at(-1).otp,undefined);
+ }finally{await context.close()}
+});
+
+test('email invitation resend removes the previous private development link',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount(true));await premiumFixtures(page);let calls=0;
+ await page.route('**/api/v1/platform/lodges',r=>r.fulfill({json:[{id:'invite-lodge',name:'Invite Lodge',location:'South Africa',subscription_status:'Active',subscription:{package:'Standard',expiry_date:'2027-12-11'},administrator:{id:'invite-owner',email:'owner@example.com',account_status:'pending_activation',delivery_status:'pending'}}]}));
+ await page.route('**/api/v1/platform/users/invite-owner/invitation',r=>{calls++;return r.fulfill({json:{activation_token:calls===1?'old-private-development-link':null,activation_email_queued:calls>1,delivery_status:calls===1?'development_link':'pending'}})});
+ try{
+  await page.goto(base+'/super-admin/lodges');await page.getByRole('button',{name:'Resend administrator invitation',exact:true}).click();await page.getByLabel('Lodge administrator activation link',{exact:true}).waitFor();const sent=page.waitForResponse(r=>r.request().method()==='POST'&&r.url().endsWith('/users/invite-owner/invitation'));await page.getByRole('button',{name:'Resend administrator invitation',exact:true}).click();await sent;await page.getByLabel('Lodge administrator activation link',{exact:true}).waitFor({state:'hidden'});assert.equal(calls,2);
+ }finally{await context.close()}
+});
+
+test('registration warns about missing sign-in email before property details are entered',async()=>{
+ const {context,page}=await accountPage(premiumTestAccount(true));await premiumFixtures(page);
+ await page.route('**/api/v1/platform/email',r=>r.fulfill({json:{configured:false,sign_in_email_ready:false,account_deliveries:[]}}));
+ try{
+  await page.goto(base+'/super-admin/lodges');await page.getByRole('button',{name:'+ Register lodge',exact:true}).click();const dialog=page.getByRole('dialog');await dialog.getByText(/Email delivery needs attention\./).waitFor();assert.equal(await dialog.getByLabel('Lodge name',{exact:true}).isVisible(),true);assert.equal(await dialog.getByRole('link',{name:'Review email settings',exact:true}).getAttribute('href'),'/super-admin/settings');await dialog.getByRole('link',{name:'Review email settings',exact:true}).click();await page.getByRole('alert').filter({hasText:'Email settings need attention.'}).waitFor();assert.equal(await page.getByRole('button',{name:'Send test to my email',exact:true}).isDisabled(),true);
+ }finally{await context.close()}
+});

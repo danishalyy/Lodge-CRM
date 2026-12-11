@@ -3,6 +3,7 @@ import { clearOfflineUser } from "./offlineWildlife";
 import { clearPushDevice } from "./device-state";
 import { storeFormatting } from "./formatting";
 import { emailSignInCopy } from "./strings/email-sign-in";
+import { registrationCopy } from "./strings/registration";
 import { formCopy } from "./strings/forms";
 import { originatingForm } from "./form-submission";
 import { actionFeedback } from "./action-feedback";
@@ -104,6 +105,46 @@ export function formatApiError(status: number, payload: unknown): ApiError {
     payload && typeof payload === "object" && "detail" in payload
       ? (payload as { detail: unknown }).detail
       : undefined;
+  if (
+    detail &&
+    typeof detail === "object" &&
+    !Array.isArray(detail) &&
+    "code" in detail
+  ) {
+    const known: Record<
+      string,
+      { status: number; message: string; field?: string }
+    > = {
+      ADMIN_EMAIL_IN_USE: {
+        status: 409,
+        message: registrationCopy.emailInUse,
+        field: "admin_email",
+      },
+      LODGE_NAME_IN_USE: {
+        status: 409,
+        message: registrationCopy.nameInUse,
+        field: "name",
+      },
+      PACKAGE_UNAVAILABLE: {
+        status: 422,
+        message: registrationCopy.packageUnavailable,
+        field: "package",
+      },
+      INVITATION_EMAIL_UNAVAILABLE: {
+        status: 503,
+        message: registrationCopy.invitationUnavailable,
+      },
+    };
+    const code = typeof detail.code === "string" ? detail.code : "";
+    const error = known[code];
+    if (error?.status === status)
+      return new ApiError(
+        error.message,
+        status,
+        error.field ? { [error.field]: error.message } : {},
+        code,
+      );
+  }
   if (
     status === 503 &&
     detail &&

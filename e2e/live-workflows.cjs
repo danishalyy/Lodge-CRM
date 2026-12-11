@@ -442,6 +442,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     } finally {
       await staffContext.close();
     }
+    await require("./lodge-onboarding.cjs")({ browser, config: c, results });
     const timings = [];
     const paths = ["rooms", "guests", "stays", "tasks", "maintenance"];
     await Promise.all(

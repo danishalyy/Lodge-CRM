@@ -1,7 +1,7 @@
 """Group owners get explicit lodge memberships, never platform-wide RLS bypass."""
 from datetime import datetime,timezone
 import uuid
-from fastapi import APIRouter,Depends,HTTPException,Request
+from fastapi import APIRouter,Depends,HTTPException
 from sqlalchemy import select,func
 from .db import get_db,set_rls_context
 from .models import Invitation,LodgeGroup,Lodge,User,Role,Membership,AuditLog,Subscription,Task,Guest,MaintenanceTicket

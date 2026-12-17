@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 
 from .config import settings
-from .models import AccountEmail, Invitation, User, LodgeGroup
+from .models import AccountEmail, Invitation, LodgeGroup
 
 
 def email_configured():

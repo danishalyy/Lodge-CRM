@@ -749,16 +749,12 @@ def create_lodge(body: LodgeCreate, request: Request, user: User = Depends(requi
     lodge = Lodge(name=body.name.strip(), location=body.location.strip(), timezone=body.timezone, protected_species=body.protected_species)
     db.add(lodge); db.flush()
     db.add(Subscription(lodge_id=lodge.id, package=body.package, start_date=body.start_date, expiry_date=body.expiry_date))
-    activation_token = None
-    if not admin:
-        admin = User(email=body.admin_email.lower(), full_name=body.admin_name.strip(), password_hash=hash_password(new_token()+new_token()), is_active=False)
-        db.add(admin); db.flush()
+    admin = User(email=body.admin_email.lower(), full_name=body.admin_name.strip(), password_hash=hash_password(new_token()+new_token()), is_active=False)
+    db.add(admin); db.flush()
     role = db.scalar(select(Role).where(Role.key == "lodge_admin"))
     if not role:
         raise HTTPException(500, "Default roles are not installed")
-    existing = db.scalar(select(Membership).where(Membership.user_id == admin.id, Membership.lodge_id == lodge.id))
-    if not existing:
-        db.add(Membership(user_id=admin.id, lodge_id=lodge.id, role_id=role.id, is_active=True))
+    db.add(Membership(user_id=admin.id, lodge_id=lodge.id, role_id=role.id, is_active=True))
     invitation_result = issue_invitation(db, admin, lodge=lodge, creator_id=user.id)
     audit(db, request, lodge.id, user.id, "lodge.created", "lodge", str(lodge.id), f"Package {body.package}")
     event(db, lodge.id, user.id, "lodge.created", "lodge", str(lodge.id), f"Lodge {lodge.name} registered")

@@ -7,7 +7,6 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field, TypeAdapter, EmailStr, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from sqlalchemy.exc import IntegrityError
 from .db import get_db
 from .models import (
     User,
@@ -44,7 +43,6 @@ from .services.guest_portal import (
     public_request,
     content_json,
     notify_staff_of_request,
-    scope_context,
 )
 
 router = APIRouter()

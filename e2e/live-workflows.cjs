@@ -379,6 +379,7 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
     const staffContext = await browser.newContext(),
       staffPage = await staffContext.newPage();
     staffPage.setDefaultTimeout(15000);
+    staffPage.on("pageerror", (error) => errors.push(error.message));
     try {
       const chosenPassword = require("node:crypto")
         .randomBytes(24)
@@ -405,19 +406,16 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
         ).status(),
         403,
       );
-      const csrf = (await staffContext.cookies()).find(
-        (cookie) => cookie.name === "lodge_csrf",
-      ).value;
-      assert.equal(
-        (
-          await staffContext.request.post(c.base + "/api/v1/auth/logout", {
-            headers: { "X-CSRF-Token": csrf },
-          })
-        ).status(),
-        200,
-      );
+      await staffPage.getByRole("button", { name: "Skip tour", exact: true }).click();
+      await staffPage
+        .locator('summary[aria-label="Account menu"]:visible')
+        .first()
+        .click();
+      await staffPage
+        .getByRole("button", { name: "Sign out", exact: true })
+        .click();
+      await staffPage.waitForURL("**/login");
       const beforeCode = JSON.parse(fs.readFileSync(c.mailbox)).length;
-      await staffPage.goto(c.base + "/login");
       await staffPage.getByLabel("Email", { exact: true }).fill(staffEmail);
       await staffPage
         .getByLabel("Password", { exact: true })
@@ -438,6 +436,71 @@ const delay = (ms) => new Promise((r) => setTimeout(r, ms));
       await staffPage.waitForURL("**/tasks");
       results.push(
         "Staff invitation delivered, owner-chosen password activated, platform access denied, password + delivered email OTP sign-in passed",
+      );
+      const title = "Inspect water supply " + run;
+      const unrelated = createdIds.tasks;
+      await create(
+        "tasks",
+        "Add task",
+        { Title: title, "Assign staff": createdIds.staff },
+        "Create task",
+      );
+      const tasksUrl = c.base + "/api/v1/lodges/" + c.lodge + "/tasks";
+      async function readTasks(session) {
+        const response = await session.request.get(tasksUrl);
+        assert.equal(response.status(), 200);
+        return response.json();
+      }
+      const assigned = await readTasks(staffContext);
+      assert.ok(!assigned.some((t) => t.id === unrelated));
+      const task = assigned.find((t) => t.id === createdIds.tasks);
+      assert.equal(task?.assigned_staff_id, createdIds.staff);
+      assert.equal(task.status, "assigned");
+      const inbox = await staffContext.request.get(
+        c.base + "/api/v1/lodges/" + c.lodge + "/notifications",
+      );
+      assert.equal(inbox.status(), 200);
+      assert.ok(
+        (await inbox.json()).some(
+          (n) => n.type === "task.assigned" && n.resource_id === task.id,
+        ),
+      );
+      await staffPage.reload();
+      await staffPage.getByText(title, { exact: true }).first().waitFor();
+      for (const [action, status] of [
+        ["Accept task", "accepted"],
+        ["Start", "started"],
+        ["Mark done", "completed"],
+      ]) {
+        const [saved] = await Promise.all([
+          staffPage.waitForResponse(
+            (r) =>
+              r.request().method() === "PATCH" &&
+              r.url() === tasksUrl + "/" + task.id,
+          ),
+          staffPage.getByRole("button", { name: action, exact: true }).click(),
+        ]);
+        assert.equal(saved.status(), 200, action);
+        const current = (await readTasks(context)).find(
+          (t) => t.id === task.id,
+        );
+        assert.equal(current?.status, status, action);
+      }
+      await page.reload();
+      const completed = page.getByRole("row").filter({ hasText: title });
+      await completed.getByText("Completed", { exact: true }).waitFor();
+      await completed.getByRole("button", { name: title, exact: true }).click();
+      await page.getByRole("heading", { name: "Task history" }).waitFor();
+      const history = await context.request.get(
+        tasksUrl + "/" + task.id + "/history",
+      );
+      assert.equal(history.status(), 200);
+      assert.deepEqual(
+        (await history.json()).items.map((item) => item.after.status),
+        ["assigned", "accepted", "started", "completed"],
+      );
+      results.push(
+        "New staff received only assigned work, accepted, started and completed it; admin verified each change and opened history",
       );
     } finally {
       await staffContext.close();

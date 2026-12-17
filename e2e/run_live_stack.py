@@ -21,7 +21,10 @@ for name in [
         )
 for port in [8107, 3109]:
     with socket.socket() as probe:
+        # Allow an immediate rerun after teardown while old connections time out.
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         probe.bind(("127.0.0.1", port))
+        probe.listen()
 print(f"Private test artifacts: {OUT}", flush=True)
 for k in ["AWS_PROFILE", "AWS_CONFIG_FILE", "AWS_SHARED_CREDENTIALS_FILE"]:
     os.environ.pop(k, None)

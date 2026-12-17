@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from sqlalchemy import select, func, or_, text
 from .config import settings
 from .db import get_db, set_rls_context
-from .models import LodgeGroup, AccountEmail, Invitation, User, Lodge, Membership, Role, StaffProfile, Notification, NotificationRecipient, NotificationDelivery, NotificationPreference
+from .models import LodgeGroup, AccountEmail, Invitation, User, Lodge, Membership, StaffProfile, Notification, NotificationRecipient, NotificationDelivery, NotificationPreference
 from .schemas import PlatformInvite, InvitationPreviewIn, NotificationPreferenceUpdate
 from .security import current_user, require_super_admin, require_permission, require_csrf, hash_password, new_token, token_hash
-from .email_service import issue_invitation, account_email_status, email_configured, queue_account_email
+from .email_service import issue_invitation, email_configured, queue_account_email
 
 router = APIRouter()
 

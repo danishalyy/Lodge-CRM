@@ -38,6 +38,8 @@ The browser suite covers login, activation, MFA, lodge registration, guest creat
 
 The additional `e2e/run_live_stack.py` runner starts an actual API, Celery worker/beat and local SMTP capture against a newly created database and storage bucket. It builds the production frontend and runs `live-workflows.cjs` through the real same-origin API proxy. No API responses or authentication proofs are fabricated. The run visits all 25 lodge modules, creates operational records, follows a delivered staff invitation in another browser, activates the account with its own password, and verifies subsequent delivered-code sign-in and platform denial.
 
+The staff browser dismisses the welcome tour and signs out through the account menu before signing back in. The Lodge Admin assigns a new task to that employee. The test checks the recipient's inbox and verifies that an unrelated task stays hidden. The employee uses **Accept task**, **Start** and **Mark done**. After each action the administrator independently reads the saved status, then reloads the task list, opens the completed task and checks all four history entries in order. The runner also checks registration, activation and owner sign-in for Basic, Standard and Premium in separate browser sessions.
+
 The seeded Lodge Admin deliberately has no linked staff profile. Ranger's personal schedule must retain its existing staff-profile requirement; the runner recognizes only that specific setup response. It does not turn a missing profile into tenant-wide schedule access. Other unexpected HTTP failures and browser exceptions fail the run.
 
 ## Non-functional verification
@@ -51,7 +53,9 @@ Final committed-release full-suite results are available in the repository's **V
 
 ## Observed local results
 
-The final disposable-stack run passed 46 checks, including 17 successful record creations, delivered invitation/activation and staff email-code sign-in, real wildlife photo upload/verification, all 25 module routes and the layout sweep. It recorded zero unexpected HTTP failures and zero JavaScript exceptions. The intentionally unlinked Ranger profile produced its expected setup response. All seven running-stack diagnostic checks passed. The 40-read/four-worker sample measured 67 ms median and 87 ms p95 on this cloud test machine; these are not production performance guarantees. Five targeted browser regressions passed after the form, request-type and chat-summary fixes.
+The expanded live run passed 51 checks with 18 successful creation flows, all three lodge packages, the staff assignment workflow and all seven diagnostics. There were zero unexpected HTTP failures, failed creates or JavaScript exceptions. The seeded admin lacked a Ranger profile as expected. Four concurrent readers made 40 requests with a median of 84 ms and p95 of 120 ms. This small sample does not establish capacity under sustained production traffic.
+
+The earlier disposable-stack run passed 46 checks, including 17 successful record creations, delivered invitation/activation and staff email-code sign-in, real wildlife photo upload/verification, all 25 module routes and the layout sweep. It recorded zero unexpected HTTP failures and zero JavaScript exceptions. The intentionally unlinked Ranger profile produced its expected setup response. All seven running-stack diagnostic checks passed. The 40-read/four-worker sample measured 67 ms median and 87 ms p95 on this cloud test machine; these are not production performance guarantees. Five targeted browser regressions passed after the form, request-type and chat-summary fixes.
 
 ## Repeat the tests
 
